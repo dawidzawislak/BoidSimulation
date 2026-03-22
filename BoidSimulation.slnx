@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="BoidSimulation/BoidSimulation.vcxproj" Id="a2dd6c51-f89e-4266-b307-e6401c18de09" />
+</Solution>
