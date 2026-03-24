@@ -2,6 +2,10 @@
 #include "Renderer.h"
 
 #include <iostream>
+#include <random>
+#include <algorithm>
+#include <unordered_map>
+#include <cmath>
 
 #include <imgui/imgui.h>
 #include <imgui/imgui_impl_glfw.h>
@@ -15,8 +19,20 @@ Application::Application(float width, float height)
 	, m_height(height)
 	, m_originalWidth(width)
 	, m_originalHeight(height)
+	, m_deltaTime(0.0f)
+	, m_lastFrame(0.0f)
 	, m_fullScreen(false)
-	, m_cursorDisabled(false) {
+	, m_cursorDisabled(false)
+	, m_boidInstanceVBO(0)
+	, m_boidMaxSpeed(6.5f)
+	, m_boidMaxForce(6.0f)
+	, m_neighborRadius(8.0f)
+	, m_separationRadius(3.5f)
+	, m_alignmentWeight(1.0f)
+	, m_cohesionWeight(0.9f)
+	, m_separationWeight(1.6f)
+	, m_worldExtent(32.0f)
+	, m_gridCellSize(8.0f) {
 	initializeGLFW();
 
 	m_window = glfwCreateWindow(width, height, "Boid Simulation", nullptr, nullptr);
@@ -34,6 +50,11 @@ Application::Application(float width, float height)
 }
 
 Application::~Application() {
+	if (m_boidInstanceVBO != 0) {
+		GLCall(glDeleteBuffers(1, &m_boidInstanceVBO));
+		m_boidInstanceVBO = 0;
+	}
+
 	{
 		m_boidVA = VertexArray();
 		m_boidVB = VertexBuffer();
@@ -195,9 +216,59 @@ void Application::initializeScene() {
 	});
 
 	m_cubeMapShader.initialize("res/shaders/cubemap.shader");
+
+	std::mt19937 rng(std::random_device{}());
+	std::uniform_real_distribution<float> posDist(-m_worldExtent * 0.65f, m_worldExtent * 0.65f);
+	std::uniform_real_distribution<float> velDist(-1.0f, 1.0f);
+
+	constexpr std::size_t initialBoidCount = 1000;
+	m_boids.clear();
+	m_boids.reserve(initialBoidCount);
+	m_boidModelMatrices.resize(initialBoidCount, glm::mat4(1.0f));
+
+	m_grid.reserve(initialBoidCount);
+	m_accelerations = std::vector<glm::vec3>(initialBoidCount);
+
+	for (std::size_t i = 0; i < initialBoidCount; ++i) {
+		glm::vec3 position(posDist(rng), posDist(rng) * 0.35f, posDist(rng));
+		glm::vec3 velocity(velDist(rng), velDist(rng) * 0.4f, velDist(rng));
+		if (glm::length(velocity) < 0.001f) {
+			velocity = glm::vec3(1.0f, 0.0f, 0.0f);
+		}
+		velocity = glm::normalize(velocity) * (m_boidMaxSpeed * 0.65f);
+		m_boids.emplace_back(position, velocity);
+	}
+
+	m_gridCellSize = std::max(m_neighborRadius, 1.0f);
+
+	GLCall(glGenBuffers(1, &m_boidInstanceVBO));
+	m_boidVA.bind();
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_boidInstanceVBO));
+	GLCall(glBufferData(GL_ARRAY_BUFFER, m_boidModelMatrices.size() * sizeof(glm::mat4), nullptr, GL_STATIC_DRAW));
+
+	constexpr unsigned int matrixAttribLocation = 2;
+	for (unsigned int i = 0; i < 4; ++i) {
+		GLCall(glEnableVertexAttribArray(matrixAttribLocation + i));
+		GLCall(glVertexAttribPointer(
+			matrixAttribLocation + i,
+			4,
+			GL_FLOAT,
+			GL_FALSE,
+			sizeof(glm::mat4),
+			reinterpret_cast<const void*>(sizeof(glm::vec4) * i)
+		));
+		GLCall(glVertexAttribDivisor(matrixAttribLocation + i, 1));
+	}
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+	m_boidVA.unbind();
 }
 
 void Application::update() {
+	float dt = std::clamp(m_deltaTime, 0.0f, 0.05f);
+	if (m_boids.empty()) {
+		return;
+	}
+
 	m_input.onKeyPressed(GLFW_KEY_ESCAPE, [=]() {
 		glfwSetWindowShouldClose(m_window, true);
 	});
@@ -233,8 +304,149 @@ void Application::update() {
 	m_input.onKeyPressed(GLFW_KEY_LEFT_SHIFT, [=]() {
 		m_camera.processKeyboard(CameraMovement::DOWN, m_deltaTime);
 	});
-	// TODO? spawn new boids with button
-	// TODO: update all boids from m_boids
+
+	auto cellCoord = [&](const glm::vec3& position) {
+		return glm::ivec3(
+			static_cast<int>(std::floor(position.x / m_gridCellSize)),
+			static_cast<int>(std::floor(position.y / m_gridCellSize)),
+			static_cast<int>(std::floor(position.z / m_gridCellSize))
+		);
+	};
+
+	std::vector<glm::ivec3> boidCells(m_boids.size());
+
+	for (std::size_t i = 0; i < m_boids.size(); ++i) {
+		glm::ivec3 cell = cellCoord(m_boids[i].getPosition());
+		boidCells[i] = cell;
+		auto& cellBoids = m_grid[cell];
+		if (cellBoids.empty())
+			cellBoids.reserve(20);
+		cellBoids.push_back(i);
+	}
+
+	const float neighborRadiusSquared = m_neighborRadius * m_neighborRadius;
+	const float separationRadiusSquared = m_separationRadius * m_separationRadius;
+
+	for (std::size_t i = 0; i < m_boids.size(); ++i) {
+		const glm::vec3 currentPosition = m_boids[i].getPosition();
+		const glm::vec3 currentVelocity = m_boids[i].getVelocity();
+
+		glm::vec3 alignment(0.0f);
+		glm::vec3 cohesionCenter(0.0f);
+		glm::vec3 separation(0.0f);
+
+		int neighborCount = 0;
+		int separationCount = 0;
+
+		const glm::ivec3 baseCell = boidCells[i];
+		for (int dx = -1; dx <= 1; ++dx) {
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dz = -1; dz <= 1; ++dz) {
+					const glm::ivec3 neighborCell = baseCell + glm::ivec3(dx, dy, dz);
+					auto cellIt = m_grid.find(neighborCell);
+					if (cellIt == m_grid.end()) {
+						continue;
+					}
+
+					const auto& neighborBoids = cellIt->second;
+					for (std::size_t neighborIndex : neighborBoids) {
+						if (neighborIndex == i) {
+							continue;
+						}
+
+						const Boid& neighborBoid = m_boids[neighborIndex];
+						const glm::vec3& neighborPosition = neighborBoid.getPosition();
+
+						float toNeighborDx = neighborPosition.x - currentPosition.x;
+						float toNeighborDy = neighborPosition.y - currentPosition.y;
+						float toNeighborDz = neighborPosition.z - currentPosition.z;
+						
+						const float distanceSquared = toNeighborDx * toNeighborDx + toNeighborDy * toNeighborDy + toNeighborDz * toNeighborDz;
+						if (distanceSquared < 1e-8f || distanceSquared > neighborRadiusSquared) {
+							continue;
+						}
+
+						alignment += neighborBoid.getVelocity();
+						cohesionCenter += neighborPosition;
+						++neighborCount;
+
+						if (distanceSquared < separationRadiusSquared) {
+							separation += (currentPosition - neighborPosition) / distanceSquared;
+							++separationCount;
+						}
+					}
+				}
+			}
+		}
+
+		auto steerTowards = [&](const glm::vec3& desiredDirection, float maxForceScale) {
+			if (glm::length(desiredDirection) < 1e-5f) {
+				return glm::vec3(0.0f);
+			}
+			glm::vec3 desiredVelocity = glm::normalize(desiredDirection) * m_boidMaxSpeed;
+			glm::vec3 steering = desiredVelocity - currentVelocity;
+			float maxForce = m_boidMaxForce * maxForceScale;
+			float steeringLength = glm::length(steering);
+			if (steeringLength > maxForce) {
+				steering = (steering / steeringLength) * maxForce;
+			}
+			return steering;
+		};
+
+		glm::vec3 alignmentForce(0.0f);
+		glm::vec3 cohesionForce(0.0f);
+		glm::vec3 separationForce(0.0f);
+
+		if (neighborCount > 0) {
+			alignment /= static_cast<float>(neighborCount);
+			cohesionCenter /= static_cast<float>(neighborCount);
+
+			alignmentForce = steerTowards(alignment, 1.0f);
+			cohesionForce = steerTowards(cohesionCenter - currentPosition, 1.0f);
+		}
+
+		if (separationCount > 0) {
+			separation /= static_cast<float>(separationCount);
+			separationForce = steerTowards(separation, 1.2f);
+		}
+
+		glm::vec3 boundaryForce(0.0f);
+		if (currentPosition.x > m_worldExtent) boundaryForce.x -= m_boidMaxForce;
+		if (currentPosition.x < -m_worldExtent) boundaryForce.x += m_boidMaxForce;
+		if (currentPosition.y > m_worldExtent * 0.55f) boundaryForce.y -= m_boidMaxForce;
+		if (currentPosition.y < -m_worldExtent * 0.55f) boundaryForce.y += m_boidMaxForce;
+		if (currentPosition.z > m_worldExtent) boundaryForce.z -= m_boidMaxForce;
+		if (currentPosition.z < -m_worldExtent) boundaryForce.z += m_boidMaxForce;
+
+		m_accelerations[i] =
+			m_alignmentWeight * alignmentForce +
+			m_cohesionWeight * cohesionForce +
+			m_separationWeight * separationForce +
+			0.55f * boundaryForce;
+	}
+
+	for (std::size_t i = 0; i < m_boids.size(); ++i) {
+		m_boids[i].integrate(m_accelerations[i], dt, m_boidMaxSpeed);
+	}
+
+	if (m_boidModelMatrices.size() != m_boids.size()) {
+		m_boidModelMatrices.resize(m_boids.size(), glm::mat4(1.0f));
+		GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_boidInstanceVBO));
+		GLCall(glBufferData(GL_ARRAY_BUFFER, m_boidModelMatrices.size() * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW));
+		GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+	}
+
+	for (std::size_t i = 0; i < m_boids.size(); ++i) {
+		m_boidModelMatrices[i] = glm::scale(m_boids[i].getModelMatrix(), glm::vec3(0.11f, 0.11f, 0.11f));
+	}
+
+	for (auto& pair : m_grid) {
+		pair.second.clear();
+	}
+
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_boidInstanceVBO));
+	GLCall(glBufferSubData(GL_ARRAY_BUFFER, 0, m_boidModelMatrices.size() * sizeof(glm::mat4), m_boidModelMatrices.data()));
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
 }
 
 void Application::draw() {
@@ -250,22 +462,7 @@ void Application::draw() {
 	);
 	m_boidShader.setUniformMat4f("u_Projection", projection);
 	m_boidShader.setUniformMat4f("u_View", m_camera.getViewMatrix());
-
-	// Drawing all boids
-	//for (const Boid& boid : m_boids) {
-	//	glm::mat4 model = glm::scale(boid.getModelMatrix(), glm::vec3(0.3f, 0.3f, 0.3f));
-	//	m_boidShader.setUniformMat4f("u_Model", model);
-	//	m_renderer.draw(m_boidVA, m_boidIB, m_boidShader);
-	//}
-
-	// TEMP
-	{
-		glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(0.3f, 0.3f, 0.3f));
-
-		m_boidShader.setUniformMat4f("u_Model", model);
-
-		m_renderer.draw(m_boidVA, m_boidIB, m_boidShader);
-	}
+	m_renderer.drawInstanced(m_boidVA, m_boidIB, m_boidShader, static_cast<unsigned int>(m_boids.size()));
 	
 	{
 		m_cubeMapShader.bind();
@@ -276,7 +473,10 @@ void Application::draw() {
 
 	ImGui::Begin("Boid Simulation");
 
-	ImGui::Text("Frame time: %.3f ms/frame (%.1f FPS)\n\n", m_deltaTime * 1000, 1.0f / m_deltaTime);
+	float fps = m_deltaTime > 0.00001f ? 1.0f / m_deltaTime : 0.0f;
+	ImGui::Text("Frame time: %.3f ms/frame (%.1f FPS)\n\n", m_deltaTime * 1000, fps);
+	ImGui::Text("Boids: %d", static_cast<int>(m_boids.size()));
+	ImGui::Text("Rules: Separation / Alignment / Cohesion (Reynolds '87)");
 
 	ImGui::Text("Click (c) to move camera (WSAD/Space/Shift/Mouse\n");
 	ImGui::Text("Click (f) to toggle fullscreen\n");

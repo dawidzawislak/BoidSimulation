@@ -3,8 +3,8 @@
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
+layout(location = 2) in mat4 i_Model;
 
-uniform mat4 u_Model;
 uniform mat4 u_View;
 uniform mat4 u_Projection;
 
@@ -13,10 +13,10 @@ out vec3 Normal;
 
 void main()
 {
-    vec4 worldPos = u_Model * vec4(position, 1.0);
+    vec4 worldPos = i_Model * vec4(position, 1.0);
     FragPos = worldPos.xyz;
-    
-    Normal = mat3(transpose(inverse(u_Model))) * normal;
+
+    Normal = mat3(i_Model) * normal;
 
     gl_Position = u_Projection * u_View * worldPos;
 }

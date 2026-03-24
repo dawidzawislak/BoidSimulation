@@ -12,6 +12,7 @@ class Renderer {
 public:
     void clear();
     void draw(const VertexArray& va, const IndexBuffer& ib, const Shader& shader) const;
+    void drawInstanced(const VertexArray& va, const IndexBuffer& ib, const Shader& shader, unsigned int instanceCount) const;
     void drawVA(const VertexArray& va, const Shader& shader, unsigned int count, unsigned int offset = 0) const;
 
     void drawCubeMap(const CubeMap& cubeMap, const Shader& shader) const;
