@@ -24,6 +24,7 @@ Application::Application(float width, float height)
 	, m_fullScreen(false)
 	, m_cursorDisabled(false)
 	, m_boidInstanceVBO(0)
+	, m_obstacleInstanceVBO(0)
 	, m_boidMaxSpeed(6.5f)
 	, m_boidMaxForce(6.0f)
 	, m_neighborRadius(8.0f)
@@ -54,12 +55,24 @@ Application::~Application() {
 		GLCall(glDeleteBuffers(1, &m_boidInstanceVBO));
 		m_boidInstanceVBO = 0;
 	}
+	if (m_obstacleInstanceVBO != 0) {
+		GLCall(glDeleteBuffers(1, &m_obstacleInstanceVBO));
+		m_obstacleInstanceVBO = 0;
+	}
 
 	{
 		m_boidVA = VertexArray();
 		m_boidVB = VertexBuffer();
 		m_boidIB = IndexBuffer();
 		m_boidShader = Shader();
+		m_obstacleVA = VertexArray();
+		m_obstacleVB = VertexBuffer();
+		m_obstacleIB = IndexBuffer();
+		m_obstacleShader = Shader();
+		m_groundVA = VertexArray();
+		m_groundVB = VertexBuffer();
+		m_groundIB = IndexBuffer();
+		m_groundShader = Shader();
 		m_cubeMap = CubeMap();
 		m_cubeMapShader = Shader();
 	}
@@ -204,7 +217,78 @@ void Application::initializeScene() {
 
 	m_boidShader.initialize("res/shaders/basic.shader");
 
-	m_camera.setPosition(glm::vec3(0.0f, 0.0f, 3.0f));
+	m_obstacleVA.initialize();
+
+	std::vector<unsigned int> obstacleIndices = {
+		0, 1, 2, 2, 3, 0,
+		4, 5, 6, 6, 7, 4,
+		8, 9, 10, 10, 11, 8,
+		12, 13, 14, 14, 15, 12,
+		16, 17, 18, 18, 19, 16,
+		20, 21, 22, 22, 23, 20
+	};
+
+	std::vector<Vertex> obstacleVertices = {
+		// Front
+		{{-1.0f, -1.0f,  1.0f}, {0.0f, 0.0f, 1.0f}},
+		{{ 1.0f, -1.0f,  1.0f}, {0.0f, 0.0f, 1.0f}},
+		{{ 1.0f,  1.0f,  1.0f}, {0.0f, 0.0f, 1.0f}},
+		{{-1.0f,  1.0f,  1.0f}, {0.0f, 0.0f, 1.0f}},
+		// Back
+		{{ 1.0f, -1.0f, -1.0f}, {0.0f, 0.0f,-1.0f}},
+		{{-1.0f, -1.0f, -1.0f}, {0.0f, 0.0f,-1.0f}},
+		{{-1.0f,  1.0f, -1.0f}, {0.0f, 0.0f,-1.0f}},
+		{{ 1.0f,  1.0f, -1.0f}, {0.0f, 0.0f,-1.0f}},
+		// Left
+		{{-1.0f, -1.0f, -1.0f}, {-1.0f, 0.0f, 0.0f}},
+		{{-1.0f, -1.0f,  1.0f}, {-1.0f, 0.0f, 0.0f}},
+		{{-1.0f,  1.0f,  1.0f}, {-1.0f, 0.0f, 0.0f}},
+		{{-1.0f,  1.0f, -1.0f}, {-1.0f, 0.0f, 0.0f}},
+		// Right
+		{{ 1.0f, -1.0f,  1.0f}, {1.0f, 0.0f, 0.0f}},
+		{{ 1.0f, -1.0f, -1.0f}, {1.0f, 0.0f, 0.0f}},
+		{{ 1.0f,  1.0f, -1.0f}, {1.0f, 0.0f, 0.0f}},
+		{{ 1.0f,  1.0f,  1.0f}, {1.0f, 0.0f, 0.0f}},
+		// Top
+		{{-1.0f,  1.0f,  1.0f}, {0.0f, 1.0f, 0.0f}},
+		{{ 1.0f,  1.0f,  1.0f}, {0.0f, 1.0f, 0.0f}},
+		{{ 1.0f,  1.0f, -1.0f}, {0.0f, 1.0f, 0.0f}},
+		{{-1.0f,  1.0f, -1.0f}, {0.0f, 1.0f, 0.0f}},
+		// Bottom
+		{{-1.0f, -1.0f, -1.0f}, {0.0f,-1.0f, 0.0f}},
+		{{ 1.0f, -1.0f, -1.0f}, {0.0f,-1.0f, 0.0f}},
+		{{ 1.0f, -1.0f,  1.0f}, {0.0f,-1.0f, 0.0f}},
+		{{-1.0f, -1.0f,  1.0f}, {0.0f,-1.0f, 0.0f}}
+	};
+
+	m_obstacleVB.initialize(&obstacleVertices[0].position[0], obstacleVertices.size() * sizeof(Vertex));
+	m_obstacleLayout.push<float>(3);
+	m_obstacleLayout.push<float>(3);
+	m_obstacleVA.addBuffer(m_obstacleVB, m_obstacleLayout);
+	m_obstacleIB.initialize(&obstacleIndices[0], obstacleIndices.size());
+	m_obstacleShader.initialize("res/shaders/basic.shader");
+
+	m_groundVA.initialize();
+	m_groundVB.initialize(&obstacleVertices[0].position[0], obstacleVertices.size() * sizeof(Vertex));
+	m_groundLayout.push<float>(3);
+	m_groundLayout.push<float>(3);
+	m_groundVA.addBuffer(m_groundVB, m_groundLayout);
+	m_groundIB.initialize(&obstacleIndices[0], obstacleIndices.size());
+	m_groundShader.initialize("res/shaders/basic_noninstanced.shader");
+	m_groundModelMatrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
+	m_groundModelMatrix = glm::scale(m_groundModelMatrix, glm::vec3(m_worldExtent, 0.5f, m_worldExtent));
+
+	m_obstacles = {
+		{{ 8.0f, 2.2f, -6.0f }, { 2.2f, 2.2f, 2.2f }},
+		{{-5.0f, 1.6f,  7.0f }, { 3.0f, 1.6f, 2.4f }},
+		{{ 0.0f, 3.0f,  0.0f }, { 2.5f, 3.0f, 2.5f }},
+		{{-12.0f, 2.4f, -10.0f }, { 2.0f, 2.4f, 2.0f }},
+		{{ 12.0f, 1.9f,  9.0f }, { 2.8f, 1.9f, 2.8f }}
+	};
+
+	m_obstacleModelMatrices.resize(m_obstacles.size(), glm::mat4(1.0f));
+
+	m_camera.setPosition(glm::vec3(0.0f, 9.0f, 22.0f));
 
 	m_cubeMap.initialize({
 		"res/textures/cubemap/right.jpg",
@@ -219,6 +303,7 @@ void Application::initializeScene() {
 
 	std::mt19937 rng(std::random_device{}());
 	std::uniform_real_distribution<float> posDist(-m_worldExtent * 0.65f, m_worldExtent * 0.65f);
+	std::uniform_real_distribution<float> posDistY(0.3f, m_worldExtent * 0.35f);
 	std::uniform_real_distribution<float> velDist(-1.0f, 1.0f);
 
 	constexpr std::size_t initialBoidCount = 1000;
@@ -230,7 +315,7 @@ void Application::initializeScene() {
 	m_accelerations = std::vector<glm::vec3>(initialBoidCount);
 
 	for (std::size_t i = 0; i < initialBoidCount; ++i) {
-		glm::vec3 position(posDist(rng), posDist(rng) * 0.35f, posDist(rng));
+		glm::vec3 position(posDist(rng), posDistY(rng), posDist(rng));
 		glm::vec3 velocity(velDist(rng), velDist(rng) * 0.4f, velDist(rng));
 		if (glm::length(velocity) < 0.001f) {
 			velocity = glm::vec3(1.0f, 0.0f, 0.0f);
@@ -240,6 +325,27 @@ void Application::initializeScene() {
 	}
 
 	m_gridCellSize = std::max(m_neighborRadius, 1.0f);
+
+	GLCall(glGenBuffers(1, &m_obstacleInstanceVBO));
+	m_obstacleVA.bind();
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_obstacleInstanceVBO));
+	GLCall(glBufferData(GL_ARRAY_BUFFER, m_obstacleModelMatrices.size() * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW));
+
+	constexpr unsigned int obstacleMatrixAttribLocation = 2;
+	for (unsigned int i = 0; i < 4; ++i) {
+		GLCall(glEnableVertexAttribArray(obstacleMatrixAttribLocation + i));
+		GLCall(glVertexAttribPointer(
+			obstacleMatrixAttribLocation + i,
+			4,
+			GL_FLOAT,
+			GL_FALSE,
+			sizeof(glm::mat4),
+			reinterpret_cast<const void*>(sizeof(glm::vec4) * i)
+		));
+		GLCall(glVertexAttribDivisor(obstacleMatrixAttribLocation + i, 1));
+	}
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+	m_obstacleVA.unbind();
 
 	GLCall(glGenBuffers(1, &m_boidInstanceVBO));
 	m_boidVA.bind();
@@ -268,6 +374,9 @@ void Application::update() {
 	if (m_boids.empty()) {
 		return;
 	}
+
+	m_gridCellSize = std::max(m_neighborRadius, 1.0f);
+	m_separationRadius = std::min(m_separationRadius, m_neighborRadius);
 
 	m_input.onKeyPressed(GLFW_KEY_ESCAPE, [=]() {
 		glfwSetWindowShouldClose(m_window, true);
@@ -326,6 +435,9 @@ void Application::update() {
 
 	const float neighborRadiusSquared = m_neighborRadius * m_neighborRadius;
 	const float separationRadiusSquared = m_separationRadius * m_separationRadius;
+	const float obstacleInfluenceRadius = 7.0f;
+	const float obstacleInfluenceRadiusSquared = obstacleInfluenceRadius * obstacleInfluenceRadius;
+	const float boidCollisionRadius = 0.75f;
 
 	for (std::size_t i = 0; i < m_boids.size(); ++i) {
 		const glm::vec3 currentPosition = m_boids[i].getPosition();
@@ -396,6 +508,8 @@ void Application::update() {
 		glm::vec3 alignmentForce(0.0f);
 		glm::vec3 cohesionForce(0.0f);
 		glm::vec3 separationForce(0.0f);
+		glm::vec3 obstacleForce(0.0f);
+		float obstaclePriority = 0.0f;
 
 		if (neighborCount > 0) {
 			alignment /= static_cast<float>(neighborCount);
@@ -410,23 +524,139 @@ void Application::update() {
 			separationForce = steerTowards(separation, 1.2f);
 		}
 
+		for (const Obstacle& obstacle : m_obstacles) {
+			const glm::vec3 expandedHalfExtents = obstacle.halfExtents + glm::vec3(boidCollisionRadius);
+			const glm::vec3 minCorner = obstacle.center - expandedHalfExtents;
+			const glm::vec3 maxCorner = obstacle.center + expandedHalfExtents;
+			const glm::vec3 closestPoint = glm::clamp(currentPosition, minCorner, maxCorner);
+			glm::vec3 escapeVector = currentPosition - closestPoint;
+			float escapeDistanceSquared = glm::dot(escapeVector, escapeVector);
+			glm::vec3 toObstacle = closestPoint - currentPosition;
+			bool movingTowardObstacle = glm::dot(currentVelocity, toObstacle) > 0.0f;
+
+			if (escapeDistanceSquared < 1e-8f) {
+				glm::vec3 fromCenter = currentPosition - obstacle.center;
+				if (glm::length(fromCenter) < 1e-5f) {
+					glm::vec3 toFaces = obstacle.halfExtents - glm::abs(currentPosition - obstacle.center);
+					if (toFaces.x <= toFaces.y && toFaces.x <= toFaces.z) {
+						fromCenter = glm::vec3((currentPosition.x >= obstacle.center.x) ? 1.0f : -1.0f, 0.0f, 0.0f);
+					}
+					else if (toFaces.y <= toFaces.z) {
+						fromCenter = glm::vec3(0.0f, (currentPosition.y >= obstacle.center.y) ? 1.0f : -1.0f, 0.0f);
+					}
+					else {
+						fromCenter = glm::vec3(0.0f, 0.0f, (currentPosition.z >= obstacle.center.z) ? 1.0f : -1.0f);
+					}
+				}
+
+				obstacleForce += steerTowards(fromCenter, 2.5f);
+				continue;
+			}
+
+			if (escapeDistanceSquared < obstacleInfluenceRadiusSquared && movingTowardObstacle) {
+				float escapeDistance = std::sqrt(escapeDistanceSquared);
+				float influenceFactor = 1.0f - (escapeDistance / obstacleInfluenceRadius);
+
+				glm::vec3 awayDir = escapeVector / escapeDistance;
+				glm::vec3 velocityDir = glm::length(currentVelocity) > 1e-5f
+					? glm::normalize(currentVelocity)
+					: glm::vec3(0.0f);
+				float headingFactor = glm::max(0.0f, -glm::dot(velocityDir, awayDir));
+
+				glm::vec3 desiredAvoidDir = awayDir + 0.35f * velocityDir;
+				float threat = influenceFactor * headingFactor;
+				obstaclePriority = glm::max(obstaclePriority, threat);
+				obstacleForce += steerTowards(desiredAvoidDir, 3.0f) * threat;
+			}
+		}
+
 		glm::vec3 boundaryForce(0.0f);
 		if (currentPosition.x > m_worldExtent) boundaryForce.x -= m_boidMaxForce;
 		if (currentPosition.x < -m_worldExtent) boundaryForce.x += m_boidMaxForce;
 		if (currentPosition.y > m_worldExtent * 0.55f) boundaryForce.y -= m_boidMaxForce;
-		if (currentPosition.y < -m_worldExtent * 0.55f) boundaryForce.y += m_boidMaxForce;
+		if (currentPosition.y < 0.0f) boundaryForce.y += m_boidMaxForce;
 		if (currentPosition.z > m_worldExtent) boundaryForce.z -= m_boidMaxForce;
 		if (currentPosition.z < -m_worldExtent) boundaryForce.z += m_boidMaxForce;
 
-		m_accelerations[i] =
+		const glm::vec3 flockForce =
 			m_alignmentWeight * alignmentForce +
 			m_cohesionWeight * cohesionForce +
-			m_separationWeight * separationForce +
-			0.55f * boundaryForce;
+			m_separationWeight * separationForce;
+
+		if (obstaclePriority > 0.0f) {
+			float avoidBlend = glm::clamp(obstaclePriority * 1.35f, 0.0f, 1.0f);
+			m_accelerations[i] =
+				(1.0f - avoidBlend) * flockForce +
+				(1.8f * avoidBlend) * obstacleForce +
+				0.55f * boundaryForce;
+		}
+		else {
+			m_accelerations[i] =
+				flockForce +
+				obstacleForce +
+				0.55f * boundaryForce;
+		}
 	}
 
 	for (std::size_t i = 0; i < m_boids.size(); ++i) {
 		m_boids[i].integrate(m_accelerations[i], dt, m_boidMaxSpeed);
+
+		glm::vec3 correctedPosition = m_boids[i].getPosition();
+		glm::vec3 correctedVelocity = m_boids[i].getVelocity();
+
+		if (correctedPosition.y < 0.0f) {
+			correctedPosition.y = 0.0f;
+			if (correctedVelocity.y < 0.0f) {
+				correctedVelocity.y = 0.0f;
+			}
+		}
+
+		for (const Obstacle& obstacle : m_obstacles) {
+			const glm::vec3 expandedHalfExtents = obstacle.halfExtents + glm::vec3(boidCollisionRadius);
+			const glm::vec3 minCorner = obstacle.center - expandedHalfExtents;
+			const glm::vec3 maxCorner = obstacle.center + expandedHalfExtents;
+			if (
+				correctedPosition.x < minCorner.x || correctedPosition.x > maxCorner.x ||
+				correctedPosition.y < minCorner.y || correctedPosition.y > maxCorner.y ||
+				correctedPosition.z < minCorner.z || correctedPosition.z > maxCorner.z
+			) {
+				continue;
+			}
+
+			const glm::vec3 local = correctedPosition - obstacle.center;
+			const float penetrationX = expandedHalfExtents.x - std::abs(local.x);
+			const float penetrationY = expandedHalfExtents.y - std::abs(local.y);
+			const float penetrationZ = expandedHalfExtents.z - std::abs(local.z);
+			glm::vec3 collisionNormal(0.0f);
+
+			if (penetrationX <= penetrationY && penetrationX <= penetrationZ) {
+				const float sign = (local.x >= 0.0f) ? 1.0f : -1.0f;
+				correctedPosition.x = obstacle.center.x + sign * expandedHalfExtents.x;
+				collisionNormal = glm::vec3(sign, 0.0f, 0.0f);
+			}
+			else if (penetrationY <= penetrationZ) {
+				const float sign = (local.y >= 0.0f) ? 1.0f : -1.0f;
+				correctedPosition.y = obstacle.center.y + sign * expandedHalfExtents.y;
+				collisionNormal = glm::vec3(0.0f, sign, 0.0f);
+			}
+			else {
+				const float sign = (local.z >= 0.0f) ? 1.0f : -1.0f;
+				correctedPosition.z = obstacle.center.z + sign * expandedHalfExtents.z;
+				collisionNormal = glm::vec3(0.0f, 0.0f, sign);
+			}
+
+			float inwardComponent = glm::dot(correctedVelocity, collisionNormal);
+			if (inwardComponent < 0.0f) {
+				correctedVelocity = glm::reflect(correctedVelocity, collisionNormal);
+				float correctedSpeed = glm::length(correctedVelocity);
+				if (correctedSpeed > 1e-5f) {
+					correctedVelocity = glm::normalize(correctedVelocity) * glm::max(correctedSpeed, m_boidMaxSpeed * 0.45f);
+				}
+			}
+		}
+
+		m_boids[i].setPosition(correctedPosition);
+		m_boids[i].setVelocity(correctedVelocity);
 	}
 
 	if (m_boidModelMatrices.size() != m_boids.size()) {
@@ -440,6 +670,11 @@ void Application::update() {
 		m_boidModelMatrices[i] = glm::scale(m_boids[i].getModelMatrix(), glm::vec3(0.11f, 0.11f, 0.11f));
 	}
 
+	for (std::size_t i = 0; i < m_obstacles.size(); ++i) {
+		m_obstacleModelMatrices[i] = glm::translate(glm::mat4(1.0f), m_obstacles[i].center);
+		m_obstacleModelMatrices[i] = glm::scale(m_obstacleModelMatrices[i], m_obstacles[i].halfExtents);
+	}
+
 	for (auto& pair : m_grid) {
 		pair.second.clear();
 	}
@@ -447,21 +682,43 @@ void Application::update() {
 	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_boidInstanceVBO));
 	GLCall(glBufferSubData(GL_ARRAY_BUFFER, 0, m_boidModelMatrices.size() * sizeof(glm::mat4), m_boidModelMatrices.data()));
 	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_obstacleInstanceVBO));
+	GLCall(glBufferSubData(GL_ARRAY_BUFFER, 0, m_obstacleModelMatrices.size() * sizeof(glm::mat4), m_obstacleModelMatrices.data()));
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
 }
 
 void Application::draw() {
-	m_boidShader.bind();
-	m_boidShader.setUniform4f("u_Color", 0.15f, 0.15f, 0.15f, 1.0f);
-	m_boidShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
-
 	glm::mat4 projection = glm::perspective(
 		glm::radians(m_camera.getZoom()),
 		(float)m_width / (float)m_height,
 		0.1f,
 		100.0f
 	);
+
+	m_groundShader.bind();
+	m_groundShader.setUniform4f("u_Color", 0.22f, 0.55f, 0.20f, 1.0f);
+	m_groundShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
+	m_groundShader.setUniformMat4f("u_Projection", projection);
+	m_groundShader.setUniformMat4f("u_View", m_camera.getViewMatrix());
+	m_groundShader.setUniformMat4f("u_Model", m_groundModelMatrix);
+	m_renderer.draw(m_groundVA, m_groundIB, m_groundShader);
+
+	if (!m_obstacles.empty()) {
+		m_obstacleShader.bind();
+		m_obstacleShader.setUniform4f("u_Color", 0.35f, 0.28f, 0.18f, 1.0f);
+		m_obstacleShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
+		m_obstacleShader.setUniformMat4f("u_Projection", projection);
+		m_obstacleShader.setUniformMat4f("u_View", m_camera.getViewMatrix());
+		m_renderer.drawInstanced(m_obstacleVA, m_obstacleIB, m_obstacleShader, static_cast<unsigned int>(m_obstacles.size()));
+	}
+
+	m_boidShader.bind();
+	m_boidShader.setUniform4f("u_Color", 0.15f, 0.15f, 0.15f, 1.0f);
+	m_boidShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
 	m_boidShader.setUniformMat4f("u_Projection", projection);
 	m_boidShader.setUniformMat4f("u_View", m_camera.getViewMatrix());
+
 	m_renderer.drawInstanced(m_boidVA, m_boidIB, m_boidShader, static_cast<unsigned int>(m_boids.size()));
 	
 	{
@@ -481,7 +738,14 @@ void Application::draw() {
 	ImGui::Text("Click (c) to move camera (WSAD/Space/Shift/Mouse\n");
 	ImGui::Text("Click (f) to toggle fullscreen\n");
 
-	// TODO: Controls for simulation params here
+	ImGui::SeparatorText("Flock Controls");
+	ImGui::Text("Tune the local flocking rules and neighborhood size.");
+	ImGui::SliderFloat("Separation", &m_separationWeight, 0.0f, 5.0f, "%.2f");
+	ImGui::SliderFloat("Alignment", &m_alignmentWeight, 0.0f, 5.0f, "%.2f");
+	ImGui::SliderFloat("Cohesion", &m_cohesionWeight, 0.0f, 5.0f, "%.2f");
+	ImGui::SliderFloat("Visual Range", &m_neighborRadius, 1.0f, 25.0f, "%.1f");
+
+	m_separationRadius = std::min(m_separationRadius, m_neighborRadius);
 
 	ImGui::End();
 

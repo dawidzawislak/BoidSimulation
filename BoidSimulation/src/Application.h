@@ -16,6 +16,11 @@
 
 class Application {
 private:
+	struct Obstacle {
+		glm::vec3 center;
+		glm::vec3 halfExtents;
+	};
+
 	GLFWwindow* m_window;
 	float m_originalWidth, m_originalHeight;
 	float m_width, m_height;
@@ -37,12 +42,28 @@ private:
 	unsigned int m_boidInstanceVBO;
 	Shader m_boidShader;
 
+	VertexArray m_obstacleVA;
+	VertexBuffer m_obstacleVB;
+	VertexBufferLayout m_obstacleLayout;
+	IndexBuffer m_obstacleIB;
+	unsigned int m_obstacleInstanceVBO;
+	Shader m_obstacleShader;
+
+	VertexArray m_groundVA;
+	VertexBuffer m_groundVB;
+	VertexBufferLayout m_groundLayout;
+	IndexBuffer m_groundIB;
+	Shader m_groundShader;
+	glm::mat4 m_groundModelMatrix;
+
 	CubeMap m_cubeMap;
 	Shader m_cubeMapShader;
 
 	std::vector<Boid> m_boids;
+	std::vector<Obstacle> m_obstacles;
 	std::unordered_map<glm::ivec3, std::vector<std::size_t>> m_grid;
 	std::vector<glm::vec3> m_accelerations;
+	std::vector<glm::mat4> m_obstacleModelMatrices;
 	float m_boidMaxSpeed;
 	float m_boidMaxForce;
 	float m_neighborRadius;
