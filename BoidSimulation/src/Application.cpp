@@ -25,15 +25,18 @@ Application::Application(float width, float height)
 	, m_cursorDisabled(false)
 	, m_boidInstanceVBO(0)
 	, m_obstacleInstanceVBO(0)
+	, m_attractorInstanceVBO(0)
 	, m_boidMaxSpeed(6.5f)
 	, m_boidMaxForce(6.0f)
 	, m_neighborRadius(8.0f)
 	, m_separationRadius(3.5f)
-	, m_alignmentWeight(1.0f)
-	, m_cohesionWeight(0.9f)
-	, m_separationWeight(1.6f)
+	, m_alignmentWeight(1.5f)
+	, m_cohesionWeight(1.1f)
+	, m_separationWeight(1.8f)
+	, m_attractorForce(6.0f)
 	, m_worldExtent(32.0f)
-	, m_gridCellSize(8.0f) {
+	, m_gridCellSize(8.0f)
+	, m_simulationPaused(false) {
 	initializeGLFW();
 
 	m_window = glfwCreateWindow(width, height, "Boid Simulation", nullptr, nullptr);
@@ -59,6 +62,10 @@ Application::~Application() {
 		GLCall(glDeleteBuffers(1, &m_obstacleInstanceVBO));
 		m_obstacleInstanceVBO = 0;
 	}
+	if (m_attractorInstanceVBO != 0) {
+		GLCall(glDeleteBuffers(1, &m_attractorInstanceVBO));
+		m_attractorInstanceVBO = 0;
+	}
 
 	{
 		m_boidVA = VertexArray();
@@ -69,6 +76,10 @@ Application::~Application() {
 		m_obstacleVB = VertexBuffer();
 		m_obstacleIB = IndexBuffer();
 		m_obstacleShader = Shader();
+		m_attractorVA = VertexArray();
+		m_attractorVB = VertexBuffer();
+		m_attractorIB = IndexBuffer();
+		m_attractorShader = Shader();
 		m_groundVA = VertexArray();
 		m_groundVB = VertexBuffer();
 		m_groundIB = IndexBuffer();
@@ -268,6 +279,14 @@ void Application::initializeScene() {
 	m_obstacleIB.initialize(&obstacleIndices[0], obstacleIndices.size());
 	m_obstacleShader.initialize("res/shaders/basic.shader");
 
+	m_attractorVA.initialize();
+	m_attractorVB.initialize(&obstacleVertices[0].position[0], obstacleVertices.size() * sizeof(Vertex));
+	m_attractorLayout.push<float>(3);
+	m_attractorLayout.push<float>(3);
+	m_attractorVA.addBuffer(m_attractorVB, m_attractorLayout);
+	m_attractorIB.initialize(&obstacleIndices[0], obstacleIndices.size());
+	m_attractorShader.initialize("res/shaders/basic.shader");
+
 	m_groundVA.initialize();
 	m_groundVB.initialize(&obstacleVertices[0].position[0], obstacleVertices.size() * sizeof(Vertex));
 	m_groundLayout.push<float>(3);
@@ -278,17 +297,36 @@ void Application::initializeScene() {
 	m_groundModelMatrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
 	m_groundModelMatrix = glm::scale(m_groundModelMatrix, glm::vec3(m_worldExtent, 0.5f, m_worldExtent));
 
+	const float wallHalfWidth = 32.0f;
+	const float wallHalfHeight = 16.0f;
+	const float wallHalfThickness = 0.8f;
+	const float gapHalfSize = 4.0f;
+	const float wallCenterY = wallHalfHeight;
+
+	const float dividerHalfWidth = 1.5f;
+	const float sideHalfWidth = (wallHalfWidth - dividerHalfWidth - (2.0f * gapHalfSize)) * 0.5f;
+	const float sideCenterOffsetX = dividerHalfWidth + gapHalfSize + sideHalfWidth;
+	const float capHalfHeight = (wallHalfHeight - gapHalfSize) * 0.5f;
+	const float bottomCenterY = wallCenterY - gapHalfSize - capHalfHeight;
+	const float topCenterY = wallCenterY + gapHalfSize + capHalfHeight;
+
 	m_obstacles = {
-		{{ 8.0f, 2.2f, -6.0f }, { 2.2f, 2.2f, 2.2f }},
-		{{-5.0f, 1.6f,  7.0f }, { 3.0f, 1.6f, 2.4f }},
-		{{ 0.0f, 3.0f,  0.0f }, { 2.5f, 3.0f, 2.5f }},
-		{{-12.0f, 2.4f, -10.0f }, { 2.0f, 2.4f, 2.0f }},
-		{{ 12.0f, 1.9f,  9.0f }, { 2.8f, 1.9f, 2.8f }}
+		{{ 0.0f, bottomCenterY, 0.0f }, { wallHalfWidth, capHalfHeight, wallHalfThickness }},
+		{{ 0.0f, topCenterY, 0.0f }, { wallHalfWidth, capHalfHeight, wallHalfThickness }},
+		{{-sideCenterOffsetX, wallCenterY, 0.0f }, { sideHalfWidth, gapHalfSize, wallHalfThickness }},
+		{{ 0.0f, wallCenterY, 0.0f }, { dividerHalfWidth, gapHalfSize, wallHalfThickness }},
+		{{ sideCenterOffsetX, wallCenterY, 0.0f }, { sideHalfWidth, gapHalfSize, wallHalfThickness }}
+	};
+
+	m_attractors = {
+		{{ 0.0f, wallCenterY, -12.0f }, { 1.2f, 1.2f, 1.2f }, 1.0f, 24.0f },
+		//{{ 0.0f, wallCenterY,  11.0f }, { 1.2f, 1.2f, 1.2f }, 1.0f, 24.0f }
 	};
 
 	m_obstacleModelMatrices.resize(m_obstacles.size(), glm::mat4(1.0f));
+	m_attractorModelMatrices.resize(m_attractors.size(), glm::mat4(1.0f));
 
-	m_camera.setPosition(glm::vec3(0.0f, 9.0f, 22.0f));
+	m_camera.setPosition(glm::vec3(0.0f, 40.0f, 0.0f));
 
 	m_cubeMap.initialize({
 		"res/textures/cubemap/right.jpg",
@@ -302,8 +340,22 @@ void Application::initializeScene() {
 	m_cubeMapShader.initialize("res/shaders/cubemap.shader");
 
 	std::mt19937 rng(std::random_device{}());
-	std::uniform_real_distribution<float> posDist(-m_worldExtent * 0.65f, m_worldExtent * 0.65f);
+	std::uniform_real_distribution<float> posDistX(-m_worldExtent * 0.65f, m_worldExtent * 0.65f);
 	std::uniform_real_distribution<float> posDistY(0.3f, m_worldExtent * 0.35f);
+
+	float attractorAverageZ = 0.0f;
+	for (const Attractor& attractor : m_attractors) {
+		attractorAverageZ += attractor.center.z;
+	}
+	if (!m_attractors.empty()) {
+		attractorAverageZ /= static_cast<float>(m_attractors.size());
+	}
+
+	const float spawnWallMargin = 2.0f;
+	std::uniform_real_distribution<float> posDistZ(
+		(attractorAverageZ <= 0.0f) ? spawnWallMargin : -m_worldExtent * 0.65f,
+		(attractorAverageZ <= 0.0f) ? m_worldExtent * 0.65f : -spawnWallMargin
+	);
 	std::uniform_real_distribution<float> velDist(-1.0f, 1.0f);
 
 	constexpr std::size_t initialBoidCount = 1000;
@@ -315,7 +367,7 @@ void Application::initializeScene() {
 	m_accelerations = std::vector<glm::vec3>(initialBoidCount);
 
 	for (std::size_t i = 0; i < initialBoidCount; ++i) {
-		glm::vec3 position(posDist(rng), posDistY(rng), posDist(rng));
+		glm::vec3 position(posDistX(rng), posDistY(rng), posDistZ(rng));
 		glm::vec3 velocity(velDist(rng), velDist(rng) * 0.4f, velDist(rng));
 		if (glm::length(velocity) < 0.001f) {
 			velocity = glm::vec3(1.0f, 0.0f, 0.0f);
@@ -346,6 +398,27 @@ void Application::initializeScene() {
 	}
 	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
 	m_obstacleVA.unbind();
+
+	GLCall(glGenBuffers(1, &m_attractorInstanceVBO));
+	m_attractorVA.bind();
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_attractorInstanceVBO));
+	GLCall(glBufferData(GL_ARRAY_BUFFER, m_attractorModelMatrices.size() * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW));
+
+	constexpr unsigned int attractorMatrixAttribLocation = 2;
+	for (unsigned int i = 0; i < 4; ++i) {
+		GLCall(glEnableVertexAttribArray(attractorMatrixAttribLocation + i));
+		GLCall(glVertexAttribPointer(
+			attractorMatrixAttribLocation + i,
+			4,
+			GL_FLOAT,
+			GL_FALSE,
+			sizeof(glm::mat4),
+			reinterpret_cast<const void*>(sizeof(glm::vec4) * i)
+		));
+		GLCall(glVertexAttribDivisor(attractorMatrixAttribLocation + i, 1));
+	}
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+	m_attractorVA.unbind();
 
 	GLCall(glGenBuffers(1, &m_boidInstanceVBO));
 	m_boidVA.bind();
@@ -392,6 +465,9 @@ void Application::update() {
 	m_input.onKeyPressedToggle(GLFW_KEY_F, [=]() {
 		toggleFullscreen();
 	});
+	m_input.onKeyPressedToggle(GLFW_KEY_P, [=]() {
+		m_simulationPaused = !m_simulationPaused;
+	});
 	m_input.onKeyPressed(GLFW_KEY_W, [=]() {
 		m_camera.processKeyboard(CameraMovement::FORWARD, m_deltaTime);
 	});
@@ -414,13 +490,14 @@ void Application::update() {
 		m_camera.processKeyboard(CameraMovement::DOWN, m_deltaTime);
 	});
 
-	auto cellCoord = [&](const glm::vec3& position) {
-		return glm::ivec3(
-			static_cast<int>(std::floor(position.x / m_gridCellSize)),
-			static_cast<int>(std::floor(position.y / m_gridCellSize)),
-			static_cast<int>(std::floor(position.z / m_gridCellSize))
-		);
-	};
+	if (!m_simulationPaused) {
+		auto cellCoord = [&](const glm::vec3& position) {
+			return glm::ivec3(
+				static_cast<int>(std::floor(position.x / m_gridCellSize)),
+				static_cast<int>(std::floor(position.y / m_gridCellSize)),
+				static_cast<int>(std::floor(position.z / m_gridCellSize))
+			);
+		};
 
 	std::vector<glm::ivec3> boidCells(m_boids.size());
 
@@ -509,6 +586,7 @@ void Application::update() {
 		glm::vec3 cohesionForce(0.0f);
 		glm::vec3 separationForce(0.0f);
 		glm::vec3 obstacleForce(0.0f);
+		glm::vec3 attractorForce(0.0f);
 		float obstaclePriority = 0.0f;
 
 		if (neighborCount > 0) {
@@ -570,6 +648,20 @@ void Application::update() {
 			}
 		}
 
+		for (const Attractor& attractor : m_attractors) {
+			glm::vec3 toAttractor = attractor.center - currentPosition;
+			float distanceSquared = glm::dot(toAttractor, toAttractor);
+			float influenceRadiusSquared = attractor.influenceRadius * attractor.influenceRadius;
+			if (distanceSquared < 1e-6f || distanceSquared > influenceRadiusSquared) {
+				continue;
+			}
+
+			float distance = std::sqrt(distanceSquared);
+			float influence = 1.0f - (distance / attractor.influenceRadius);
+			float weightedAttraction = influence * attractor.strength * m_attractorForce;
+			attractorForce += steerTowards(toAttractor, 1.4f + weightedAttraction) * weightedAttraction;
+		}
+
 		glm::vec3 boundaryForce(0.0f);
 		if (currentPosition.x > m_worldExtent) boundaryForce.x -= m_boidMaxForce;
 		if (currentPosition.x < -m_worldExtent) boundaryForce.x += m_boidMaxForce;
@@ -582,17 +674,18 @@ void Application::update() {
 			m_alignmentWeight * alignmentForce +
 			m_cohesionWeight * cohesionForce +
 			m_separationWeight * separationForce;
+		const glm::vec3 socialForce = flockForce + attractorForce;
 
 		if (obstaclePriority > 0.0f) {
 			float avoidBlend = glm::clamp(obstaclePriority * 1.35f, 0.0f, 1.0f);
 			m_accelerations[i] =
-				(1.0f - avoidBlend) * flockForce +
+				(1.0f - avoidBlend) * socialForce +
 				(1.8f * avoidBlend) * obstacleForce +
 				0.55f * boundaryForce;
 		}
 		else {
 			m_accelerations[i] =
-				flockForce +
+				socialForce +
 				obstacleForce +
 				0.55f * boundaryForce;
 		}
@@ -658,6 +751,7 @@ void Application::update() {
 		m_boids[i].setPosition(correctedPosition);
 		m_boids[i].setVelocity(correctedVelocity);
 	}
+	}
 
 	if (m_boidModelMatrices.size() != m_boids.size()) {
 		m_boidModelMatrices.resize(m_boids.size(), glm::mat4(1.0f));
@@ -675,6 +769,11 @@ void Application::update() {
 		m_obstacleModelMatrices[i] = glm::scale(m_obstacleModelMatrices[i], m_obstacles[i].halfExtents);
 	}
 
+	for (std::size_t i = 0; i < m_attractors.size(); ++i) {
+		m_attractorModelMatrices[i] = glm::translate(glm::mat4(1.0f), m_attractors[i].center);
+		m_attractorModelMatrices[i] = glm::scale(m_attractorModelMatrices[i], m_attractors[i].halfExtents);
+	}
+
 	for (auto& pair : m_grid) {
 		pair.second.clear();
 	}
@@ -685,6 +784,10 @@ void Application::update() {
 
 	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_obstacleInstanceVBO));
 	GLCall(glBufferSubData(GL_ARRAY_BUFFER, 0, m_obstacleModelMatrices.size() * sizeof(glm::mat4), m_obstacleModelMatrices.data()));
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
+
+	GLCall(glBindBuffer(GL_ARRAY_BUFFER, m_attractorInstanceVBO));
+	GLCall(glBufferSubData(GL_ARRAY_BUFFER, 0, m_attractorModelMatrices.size() * sizeof(glm::mat4), m_attractorModelMatrices.data()));
 	GLCall(glBindBuffer(GL_ARRAY_BUFFER, 0));
 }
 
@@ -713,6 +816,15 @@ void Application::draw() {
 		m_renderer.drawInstanced(m_obstacleVA, m_obstacleIB, m_obstacleShader, static_cast<unsigned int>(m_obstacles.size()));
 	}
 
+	if (!m_attractors.empty()) {
+		m_attractorShader.bind();
+		m_attractorShader.setUniform4f("u_Color", 0.12f, 0.50f, 0.86f, 1.0f);
+		m_attractorShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
+		m_attractorShader.setUniformMat4f("u_Projection", projection);
+		m_attractorShader.setUniformMat4f("u_View", m_camera.getViewMatrix());
+		m_renderer.drawInstanced(m_attractorVA, m_attractorIB, m_attractorShader, static_cast<unsigned int>(m_attractors.size()));
+	}
+
 	m_boidShader.bind();
 	m_boidShader.setUniform4f("u_Color", 0.15f, 0.15f, 0.15f, 1.0f);
 	m_boidShader.setUniform3f("u_LightPos", 10.0f, 10.0f, 10.0f);
@@ -734,22 +846,23 @@ void Application::draw() {
 	ImGui::Text("Frame time: %.3f ms/frame (%.1f FPS)\n\n", m_deltaTime * 1000, fps);
 	ImGui::Text("Boids: %d", static_cast<int>(m_boids.size()));
 	ImGui::Text("Rules: Separation / Alignment / Cohesion (Reynolds '87)");
+	ImGui::Text("Simulation: %s (P)", m_simulationPaused ? "Paused" : "Running");
 
 	ImGui::Text("Click (c) to move camera (WSAD/Space/Shift/Mouse\n");
 	ImGui::Text("Click (f) to toggle fullscreen\n");
+	ImGui::Text("Click (p) to pause/resume simulation\n");
 
 	ImGui::SeparatorText("Flock Controls");
 	ImGui::Text("Tune the local flocking rules and neighborhood size.");
 	ImGui::SliderFloat("Separation", &m_separationWeight, 0.0f, 5.0f, "%.2f");
 	ImGui::SliderFloat("Alignment", &m_alignmentWeight, 0.0f, 5.0f, "%.2f");
 	ImGui::SliderFloat("Cohesion", &m_cohesionWeight, 0.0f, 5.0f, "%.2f");
+	ImGui::SliderFloat("Attractor Force", &m_attractorForce, 0.0f, 10.0f, "%.2f");
 	ImGui::SliderFloat("Visual Range", &m_neighborRadius, 1.0f, 25.0f, "%.1f");
 
 	m_separationRadius = std::min(m_separationRadius, m_neighborRadius);
 
 	ImGui::End();
-
-	ImGui::ShowDemoWindow();
 }
 
 void Application::toggleFullscreen() {

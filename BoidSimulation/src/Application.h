@@ -21,6 +21,13 @@ private:
 		glm::vec3 halfExtents;
 	};
 
+	struct Attractor {
+		glm::vec3 center;
+		glm::vec3 halfExtents;
+		float strength;
+		float influenceRadius;
+	};
+
 	GLFWwindow* m_window;
 	float m_originalWidth, m_originalHeight;
 	float m_width, m_height;
@@ -49,6 +56,13 @@ private:
 	unsigned int m_obstacleInstanceVBO;
 	Shader m_obstacleShader;
 
+	VertexArray m_attractorVA;
+	VertexBuffer m_attractorVB;
+	VertexBufferLayout m_attractorLayout;
+	IndexBuffer m_attractorIB;
+	unsigned int m_attractorInstanceVBO;
+	Shader m_attractorShader;
+
 	VertexArray m_groundVA;
 	VertexBuffer m_groundVB;
 	VertexBufferLayout m_groundLayout;
@@ -61,9 +75,11 @@ private:
 
 	std::vector<Boid> m_boids;
 	std::vector<Obstacle> m_obstacles;
+	std::vector<Attractor> m_attractors;
 	std::unordered_map<glm::ivec3, std::vector<std::size_t>> m_grid;
 	std::vector<glm::vec3> m_accelerations;
 	std::vector<glm::mat4> m_obstacleModelMatrices;
+	std::vector<glm::mat4> m_attractorModelMatrices;
 	float m_boidMaxSpeed;
 	float m_boidMaxForce;
 	float m_neighborRadius;
@@ -71,8 +87,10 @@ private:
 	float m_alignmentWeight;
 	float m_cohesionWeight;
 	float m_separationWeight;
+	float m_attractorForce;
 	float m_worldExtent;
 	float m_gridCellSize;
+	bool m_simulationPaused;
 
 	std::vector<glm::mat4> m_boidModelMatrices;
 

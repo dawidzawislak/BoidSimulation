@@ -6,8 +6,8 @@ Camera::Camera(glm::vec3 position, glm::vec3 up, float yaw, float pitch)
 	, m_worldUp(up)
 	, m_yaw(yaw)
 	, m_pitch(pitch)
-	, m_movementSpeed(1.5f)
-	, m_mouseSensitivity(0.1f)
+	, m_movementSpeed(5.0f)
+	, m_mouseSensitivity(0.2f)
 	, m_zoom(45.0f) {
 	updateCameraVectors();
 }

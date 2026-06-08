@@ -30,7 +30,7 @@ void Input::initialize(GLFWwindow* window, Camera* camera, bool* cursorDisabled,
 
 void Input::onKeyPressedToggle(int key, std::function<void()> func) {
     ASSERT(m_window != nullptr);
-    if (!*m_cursorDisabled && key != GLFW_KEY_C && key != GLFW_KEY_F)
+    if (!*m_cursorDisabled && key != GLFW_KEY_C && key != GLFW_KEY_F && key != GLFW_KEY_P)
         return;
 
     int keyState = glfwGetKey(m_window, key);

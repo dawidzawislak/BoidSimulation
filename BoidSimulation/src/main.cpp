@@ -14,14 +14,10 @@ int main() {
 }
 
 /* TODO list */
-// -----------
-// MVP
-// 1. implement boid physics
 // // --------
 // Improvements
 // 1. Add scenes manager to switch between different setups (standard, obstacles/leader/hunter examples)
 // 2. Add spawning boids
-// 3. Add obstacles
-// 4. Add different types of boids
-// 5. Add targets
-// 6. Implement different simulation views (toggle skymap, draw boids differently, add some vectors etc. to visualization)
+// 3. Add different types of boids
+// 4. Add targets
+// 5. Implement different simulation views (toggle skymap, draw boids differently, add some vectors etc. to visualization)
